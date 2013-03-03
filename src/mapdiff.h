@@ -12,6 +12,7 @@ public:
 
 	void drawMap(QLabel *device);
 protected:
+	void loadLines();
 	void loadVertexes();
 
 private:
