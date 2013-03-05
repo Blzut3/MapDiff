@@ -15,6 +15,7 @@ protected:
 	void loadLines();
 	void loadSectors();
 	void loadSides();
+	void loadThings();
 	void loadVertexes();
 
 private:

@@ -65,6 +65,21 @@ public:
 	inline bool operator!=(const Sector &other) const { return !(*this == other); }
 };
 
+struct Thing
+{
+	unsigned int num;
+
+	qint16 x, y;
+	quint16 angle;
+	quint16 doomed;
+	quint16 flags;
+
+	operator quint32() const { return (((quint32)(quint16)x)<<16)|(quint16)y; }
+	bool operator==(const Thing &other) const { return x == other.x && y == other.y; }
+
+	bool isIdentical(const Thing &other) const { return x == other.x && y == other.y && angle == other.angle && doomed == other.doomed && flags == other.flags; }
+};
+
 struct MapDiff::Private
 {
 public:
@@ -76,6 +91,11 @@ public:
 	QSet<Vertex> addedVertexes;
 	QSet<Vertex> removedVertexes;
 	QPoint upperLeft, lowerRight;
+
+	// Things
+	QList<Thing> thingList[2];
+	QSet<Thing> addedThings;
+	QSet<Thing> removedThings;
 
 	QList<Linedef> linedefList[2];
 	QList<Sidedef> sidedefList[2];
@@ -102,6 +122,7 @@ MapDiff::MapDiff(WadFile *oldwad, WadFile *newwad, const QString &map, const QSt
 	loadLines();
 	loadSectors();
 	loadSides();
+	loadThings();
 }
 
 MapDiff::~MapDiff()
@@ -189,13 +210,11 @@ void MapDiff::drawMap(QLabel *widget)
 					painter.setPen(QColor(255, 255, 0));
 					int smx = (v1.x + v2.x)/2 + shiftx;
 					int smy = (v1.y + v2.y)/2 + shifty;
-					if(v1.y != v2.y)
-					{
-						double angle = qAtan2(v1.x - v2.x, v1.y - v2.y);
+					double angle = qAtan2(v1.x - v2.x, v1.y - v2.y);
+					if((v1.x <= v2.x) ^ (v1.y < v2.y) ^ s)
 						painter.drawLine(smx, smy, smx - 5*qCos(angle), smy + 5*qSin(angle));
-					}
 					else
-						painter.drawLine(smx, smy, smx, smy + (s ^ (v1.x > v2.x) ? 5 : -5));
+						painter.drawLine(smx, smy, smx + 5*qCos(angle), smy - 5*qSin(angle));
 					painter.setPen(tmp);
 				}
 
@@ -213,6 +232,51 @@ void MapDiff::drawMap(QLabel *widget)
 		}
 
 		painter.drawLine(v1.x + shiftx, v1.y + shifty, v2.x + shiftx, v2.y + shifty);
+	}
+
+	// Draw the things
+	QSet<Thing> commonThings = QSet<Thing>::fromList(d->thingList[1]) - d->removedThings;
+	printf("Things removed %d, things added %d, things common %d\n", d->addedThings.count(), d->removedThings.count(), commonThings.count());
+	painter.setBrush(QColor(0xFF, 0x00, 0x00));
+	painter.setPen(QColor(0x99, 0x00, 0x00));
+	foreach(const Thing &t, d->removedThings)
+	{
+		painter.drawEllipse(QPoint(t.x + shiftx, t.y + shifty), 3, 3);
+	}
+	foreach(const Thing &t, d->thingList[1])
+	{
+		if(d->addedThings.contains(t))
+		{
+			painter.setBrush(QColor(0x00, 0xFF, 0x00));
+			painter.setPen(QColor(0x00, 0x99, 0x00));
+		}
+		else
+		{
+			if(commonThings.contains(t))
+			{
+				const Thing &t2 = *commonThings.find(t);
+				if(!t2.isIdentical(t))
+				{
+					printf("Thing changed (%d, %d)\n", t.x, t.y);
+					if(t2.angle != t.angle) printf("\tangle %X -> %X\n", t2.angle, t.angle);
+					if(t2.doomed != t.doomed) printf("\tdoomed %u -> %u\n", t2.doomed, t.doomed);
+					if(t2.flags != t.flags) printf("\tflags %X -> %X\n", t2.flags, t.flags);
+					painter.setBrush(QColor(0x00, 0x00, 0xFF));
+					painter.setPen(QColor(0x00, 0x00, 0x99));
+				}
+				else
+				{
+					painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
+					painter.setPen(QColor(0x99, 0x99, 0x99));
+				}
+			}
+			else
+			{
+				painter.setBrush(QColor(0xFF, 0xFF, 0xFF));
+				painter.setPen(QColor(0x99, 0x99, 0x99));
+			}
+		}
+		painter.drawEllipse(QPoint(t.x + shiftx, t.y + shifty), 3, 3);
 	}
 
 	// Draw the vertexes
@@ -406,6 +470,24 @@ void MapDiff::loadSides()
 		d->sidedefList[WAD_NUM].append(sidedef);
 	}
 	closelump();
+}
+
+void MapDiff::loadThings()
+{
+	QSet<Thing> thingSets[2];
+
+	openlump(Thing thing, 10, "THINGS", stream)
+	{
+		thing.num = STRUCT_NUM;
+		stream >> thing.x >> thing.y >> thing.angle >> thing.doomed >> thing.flags;
+
+		d->thingList[WAD_NUM].append(thing);
+		thingSets[WAD_NUM].insert(thing);
+	}
+	closelump();
+
+	d->addedThings = thingSets[1] - thingSets[0];
+	d->removedThings = thingSets[0] - thingSets[1];
 }
 
 void MapDiff::loadVertexes()
